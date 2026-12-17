@@ -3,7 +3,7 @@
 {
   "name": "Scale To Page",
   "description": "Copies the currently selected 1/10 scale art onto the active artboard at a chosen size, keeping the relative layout, then writes a matching \"Scale 1:N\" label at the bottom of the page. Copies land on the page you are looking at (the artboard under the center of the window), not on whatever Illustrator still considers the active artboard. When that page already carries a \"Scale 1:N\" callout (architectural notation like 3/8\" = 1'-0\" works too) the target ratio prefills to match it, so the copies are resized to the page's scale instead of just relabeled. Source art is assumed to be 1:10 and can be overridden. Enter either a percentage OR a target ratio -- the two fields stay in sync as you type. This is a non-blocking palette, so you can pan/zoom the document while it is open; turn on Preview to drop the copies on the page and adjust the size before committing. Keep the source art selected while you work. The label matches the Smart Dimension Tool format so dimensions come out accurate with no extra setup.",
-  "version": "1.9.1",
+  "version": "1.9.2",
   "target": "illustrator",
   "tags": ["scale", "copy", "layout", "processor"]
 }
@@ -23,13 +23,23 @@
     } catch (ePrev) {}
     $.global.__scaleToPagePalette = null;
 
+    // --- ONE Script Launcher sequence hook -----------------------------------
+    // Lets a launcher sequence know when this step is finished or cancelled.
+    // Does nothing when the script is run on its own.
+    var __oslStepId = $.global.__OSL_stepId || 0;
+    function oslSignal(status) {
+        try { if (__oslStepId && $.global.__OSL_signal) $.global.__OSL_signal(status, __oslStepId); } catch (eOsl) {}
+    }
+
     if (app.documents.length === 0) {
         alert("Please open a document first.");
+        oslSignal("cancelled");
         return;
     }
 
     if (!app.activeDocument.selection || app.activeDocument.selection.length === 0) {
         alert("Select the scaled art you want to copy onto the page, then run the script.");
+        oslSignal("cancelled");
         return;
     }
 
@@ -481,7 +491,7 @@
     // Palette UI (non-blocking)
     // ------------------------------------------------------------------
 
-    var dlg = new Window("palette", "Scale To Page  v1.9.1");
+    var dlg = new Window("palette", "Scale To Page  v1.9.2");
     dlg.orientation = "column";
     dlg.alignChildren = "fill";
     dlg.margins = 16;
@@ -653,9 +663,12 @@
     dlg.onClose = function () {
         if (!committed) clearPreview();
         $.global.__scaleToPagePalette = null;
+        // Sequence: OK moves on to the next step, any other close stops it.
+        oslSignal(committed ? "done" : "cancelled");
         return true;
     };
 
     dlg.center();
+    oslSignal("waiting"); // a sequence waits for OK/Cancel instead of moving on now
     dlg.show(); // palette -> non-blocking; the document stays interactive
 })();
