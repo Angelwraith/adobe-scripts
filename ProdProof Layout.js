@@ -3,7 +3,7 @@
 {
   "name": "ProdProof Layout",
   "description": "Finds the production files the PRIME exporter made, places them on the ProdProof production pages at a reduced scale, grouped by material in generated frames, with size labels, CUT overlays, multiples badges and an optional color key per material",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "target": "illustrator",
   "tags": ["ProdProof", "production", "layout", "frames", "linked"]
 }
@@ -691,7 +691,9 @@ var PPL = (function () {
     }
     var doc = app.activeDocument;
     var CFG = PPL.CFG;
-    var COVER_MARK = 'following page';       // "Please see proof(s) on following page(s)"
+    // "Please see proof(s) on following page(s)". Not 'following page': the
+    // disclaimer under it says "THE FOLLOWING PAGE(S) IS/ARE..." and matched too.
+    var COVER_MARK = 'see proof';
     var oldCoord = app.coordinateSystem;
     app.coordinateSystem = CoordinateSystem.DOCUMENTCOORDINATESYSTEM;
 
@@ -1341,12 +1343,19 @@ var PPL = (function () {
         var rects;
         var coverMarkHidden = false;
         if (lay.onCover) {
-            // 0 new pages: draw on the cover. The "see following pages" note
-            // would now be wrong, so hide it (unhide it in Layers if needed).
+            // 0 new pages: draw on the cover
             rects = [lay.coverRect];
-            try { cover.mark.hidden = true; coverMarkHidden = true; } catch (eMk) {}
         } else {
             rects = addArtboards(afterIndex, lay.pageCount, added);
+        }
+        // Always hide the "Please see proof(s) on following page(s)" note on
+        // every cover (unhide it in Layers if needed)
+        var markFrames = doc.textFrames;
+        for (var mi = markFrames.length - 1; mi >= 0; mi--) {
+            try {
+                if (String(markFrames[mi].contents).toLowerCase().indexOf(COVER_MARK) === -1) { continue; }
+                if (!markFrames[mi].hidden) { markFrames[mi].hidden = true; coverMarkHidden = true; }
+            } catch (eMk) {}
         }
 
         // 5. Draw
