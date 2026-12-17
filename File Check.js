@@ -3,7 +3,7 @@
 /*@METADATA{
   "name": "File Check",
   "description": "Production file readiness analysis with manifest comparison",
-  "version": "4.3",
+  "version": "4.6",
   "target": "illustrator",
   "tags": ["file", "check", "report", "manifest"]
 }@END_METADATA*/
@@ -191,9 +191,21 @@ var ProdName = (function () {
         return parseTail(abName);
     }
 
-    // Normalized material key for comparisons ("3mm ACM" == "3mmACM" == "3MMACM")
+    // Material spelling aliases -> one canonical word (whole words only, uppercase).
+    // Add a row here when a new abbreviation shows up in proofs or file names.
+    var MATERIAL_ALIASES = [
+        [/(^|[^A-Z])(?:ALUMINUM|ALUMINIUM|ALUM|ALU)(?![A-Z])/g, 'ALUM']
+    ];
+
+    // Normalized material key for comparisons ("3mm ACM" == "3mmACM" == "3MMACM",
+    // ".063 Alum" == ".063 Aluminum" == ".063 Alum.")
     function matKey(material) {
-        return String(material).toUpperCase().replace(/[\s_\-]+/g, '');
+        var s = String(material).toUpperCase();
+        s = s.replace(/([A-Z])\.(?=\s|_|-|$)/g, '$1'); // "Alum." -> "Alum" (keeps .063)
+        for (var i = 0; i < MATERIAL_ALIASES.length; i++) {
+            s = s.replace(MATERIAL_ALIASES[i][0], '$1' + MATERIAL_ALIASES[i][1]);
+        }
+        return s.replace(/[\s_\-]+/g, '');
     }
 
     function baseKey(base) {
@@ -489,6 +501,54 @@ function findAndReadProofManifest(documents) {
             }
 
             searchedFolders.push(decodeURI(currentFolder.name));
+
+            // v4.4: files opened from "Filecheck NAS Cache" (OpenProdFilesForReview
+            // copies NAS jobs locally) have no PRIME next to them -- the copy
+            // folder holds _nas-source.txt with the real NAS job path instead.
+            var nasMarker = new File(currentFolder.absoluteURI + '/_nas-source.txt');
+            if (nasMarker.exists) {
+                try {
+                    nasMarker.encoding = 'UTF-8';
+                    if (nasMarker.open('r')) {
+                        var nasJobPath = nasMarker.read().replace(/^\s+|\s+$/g, '');
+                        nasMarker.close();
+                        var nasPrime = new Folder(nasJobPath + '/PRIME');
+                        if (nasJobPath && nasPrime.exists) {
+                            searchedFolders.push('NAS: ' + nasJobPath);
+                            primeFolder = nasPrime;
+                            break;
+                        }
+                        searchedFolders.push('NAS (no PRIME): ' + nasJobPath);
+                    }
+                } catch (eNas) {}
+            }
+            // v4.5: cache folder without a marker (copied before v2.6 of the review
+            // script) -- look the job name up in the NAS review list instead.
+            if (!primeFolder && /filecheck nas cache$/i.test(decodeURI(currentFolder.parent ? currentFolder.parent.name : ''))) {
+                try {
+                    var nasRoot = ($.os.indexOf('Windows') !== -1) ? 'N:/' : '/Volumes/Color_Drive/';
+                    var idx = new File(nasRoot + '_review/recent.txt');
+                    var jobName = decodeURI(currentFolder.name);
+                    if (idx.exists) {
+                        idx.encoding = 'UTF-8';
+                        if (idx.open('r')) {
+                            while (!idx.eof) {
+                                var ln = idx.readln();
+                                var tb = ln.indexOf('\t');
+                                if (tb < 1) continue;
+                                var rel = ln.substring(tb + 1);
+                                var last = rel.replace(/[\/\\]+$/, '').split(/[\/\\]/).pop();
+                                if (last === jobName) {
+                                    var cand = new Folder(nasRoot + rel.replace(/\\/g, '/') + '/PRIME');
+                                    if (cand.exists) { primeFolder = cand; searchedFolders.push('NAS: ' + rel); break; }
+                                }
+                            }
+                            idx.close();
+                        }
+                    }
+                    if (primeFolder) break;
+                } catch (eIdx) {}
+            }
 
             // Check if PRIME folder exists as a child of current folder
             var primeFolderPath = currentFolder.absoluteURI + '/' + 'PRIME';
