@@ -3,15 +3,24 @@
 {
   "name": "Color Key Creator",
   "description": "Create A Prepositioned Color Key On Proofs",
-  "version": "1.11.1",
+  "version": "1.11.2",
   "target": "illustrator",
   "tags": ["proof", "color", "key"]
 }
 @END_METADATA
 */
 
+// --- ONE Script Launcher sequence hook -----------------------------------
+// Lets a launcher sequence know when this step is finished or cancelled.
+// Does nothing when the script is run on its own.
+var __oslStepId = $.global.__OSL_stepId || 0;
+function oslSignal(status) {
+    try { if (__oslStepId && $.global.__OSL_signal) $.global.__OSL_signal(status, __oslStepId); } catch (eOsl) {}
+}
+
 if (app.documents.length == 0) {
     alert("Please open a document first.");
+    oslSignal("cancelled");
 } else {
     var doc = app.activeDocument;
     
@@ -19,6 +28,7 @@ if (app.documents.length == 0) {
         // Check if there is a selection
         if (doc.selection.length == 0) {
             alert("Please select some objects first.");
+            oslSignal("cancelled");
         } else {
         
             // === COLOR ANALYSIS ===
@@ -873,5 +883,6 @@ if (app.documents.length == 0) {
         if (error !== "__COLORKEY_CANCEL__") {
             alert("Error creating color labels: " + error.toString());
         }
+        oslSignal("cancelled");
     }
 }
