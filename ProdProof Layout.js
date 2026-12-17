@@ -3,7 +3,7 @@
 {
   "name": "ProdProof Layout",
   "description": "Finds the production files the PRIME exporter made, places them on the ProdProof production pages at a reduced scale, grouped by material in generated frames, with size labels, CUT overlays, multiples badges and an optional color key per material",
-  "version": "1.5.3",
+  "version": "1.5.4",
   "target": "illustrator",
   "tags": ["ProdProof", "production", "layout", "frames", "linked"]
 }
@@ -1350,13 +1350,36 @@ var PPL = (function () {
         }
         // Always hide the "Please see proof(s) on following page(s)" note on
         // every cover (unhide it in Layers if needed)
+        // The note lives in the proof template's (locked) Templates Art layer,
+        // so unlock its layers and groups for the change, then lock them again.
+        function hideLocked(item) {
+            var relock = [];
+            try {
+                var node = item;
+                while (node && node.typename !== 'Document') {
+                    try { if (node.locked) { relock.push(node); node.locked = false; } } catch (eL) {}
+                    try { if (node.typename === 'Layer' && !node.visible) { return false; } } catch (eV) {}
+                    node = node.parent;
+                }
+                item.hidden = true;
+                return true;
+            } catch (eH) {
+                return false;
+            } finally {
+                for (var r = relock.length - 1; r >= 0; r--) { try { relock[r].locked = true; } catch (eR) {} }
+            }
+        }
         var markFrames = doc.textFrames;
+        var markMissed = 0;
         for (var mi = markFrames.length - 1; mi >= 0; mi--) {
             try {
-                if (String(markFrames[mi].contents).toLowerCase().indexOf(COVER_MARK) === -1) { continue; }
-                if (!markFrames[mi].hidden) { markFrames[mi].hidden = true; coverMarkHidden = true; }
-            } catch (eMk) {}
+                var mf = markFrames[mi];
+                if (String(mf.contents).replace(/\s+/g, ' ').toLowerCase().indexOf(COVER_MARK) === -1) { continue; }
+                if (mf.hidden) { continue; }
+                if (hideLocked(mf)) { coverMarkHidden = true; } else { markMissed++; }
+            } catch (eMk) { markMissed++; }
         }
+        if (markMissed) { problems.push(markMissed + ' "see proof(s) on following page(s)" note(s) could not be hidden - hide by hand.'); }
 
         // 5. Draw
         var WHITE = rgb(255, 255, 255);
