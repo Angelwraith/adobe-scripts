@@ -3,7 +3,7 @@
 {
   "name": "PnC Converter",
   "description": "Converts selected art to Print and Cut. Outlines text, adds bleed under the art (default 0.5 in) and puts a no-fill CutContour spot stroke on top, in place. Where several colors reach the cut edge, each color gets its own bleed: 45 degree splits at corners, and the art's own color line carried straight out along an edge. Images and gradients on the edge are extended or enlarged behind the art. Run it again on a converted sign to change the bleed.",
-  "version": "1.0",
+  "version": "1.1",
   "target": "illustrator",
   "tags": ["PnC", "print", "cut", "bleed", "CutContour", "offset", "processors"]
 }
@@ -17,11 +17,13 @@
 // ============================================================================
 var PNC_BLEED_IN = 0.5;        // Default bleed
 var PNC_STROKE_PT = 5;         // Cut line weight (shop standard, scaled for Large Canvas)
-var PNC_INSET_IN = 0.03;       // Edge color is read this far inside the cut, so hairline outlines are ignored
+var PNC_INSET_IN = 0.006;      // Edge color is read this far inside the cut, so thin border lines count
+var PNC_HAIR_IN = 0.06;        // Strokes thinner than this are ignored when reading the edge color
+var PNC_RIM_IN = 0.06;         // Border lines thinner than this may have gaps; the gaps are bridged
 var PNC_UNDERLAP_IN = 0.02;    // Multicolor bleed tucks this far under the art
-var PNC_FLAT_IN = 0.005;       // Curve flattening tolerance (measuring + multicolor bleed only, never the cut)
+var PNC_FLAT_IN = 0.002;       // Curve flattening tolerance (measuring + multicolor bleed only, never the cut)
 var PNC_CORNER_DEG = 20;       // A bigger direction change than this is a corner (gets a mitered split)
-var PNC_MITER = 4;             // Miter limit
+var PNC_MITER = 1.5;           // Square corners stay square; anything sharper is rounded so it can't spike
 var PNC_CUT_NAME = "CutContour";
 var PNC_NAME_SIGN = "PnC Sign";
 var PNC_NAME_BLEED = "PnC Bleed";
@@ -66,6 +68,8 @@ function pncMain() {
     var IN = 72 / sf;
     var BLEED = bleedIn * IN;
     var INSET = PNC_INSET_IN * IN;
+    var HAIR = PNC_HAIR_IN * IN / 2;
+    var RIM = PNC_RIM_IN * IN;
     var UNDER = PNC_UNDERLAP_IN * IN;
     var FLAT = PNC_FLAT_IN * IN;
     var TOL = 0.002 * IN;
@@ -74,6 +78,7 @@ function pncMain() {
     var tempLayer = null;
     var offsetScale = 1;       // what the Offset Path effect really does per point asked
     var offsetWorks = true;
+    var roundJoin = -1;        // Offset Path's code for round joins, found by testing
     var stats = { pieces: 0, textured: 0, textFailed: 0, oldCuts: 0, skipped: 0, thinOutline: 0, touching: 0, tight: 0 };
 
     // ------------------------------------------------------------------
@@ -149,7 +154,7 @@ function pncMain() {
         return [a * p[0] + b * q[0] + c * r[0] + d * s[0], a * p[1] + b * q[1] + c * r[1] + d * s[1]];
     }
     // Closed (or open) polyline; .corner[i] marks real corners
-    function flatten(c, open) {
+    function flatten(c, open, tol) {
         var pts = [], corner = [], n = c.a.length;
         for (var i = 0; i < n; i++) {
             var j = (i + 1) % n, h = (i + n - 1) % n;
@@ -164,7 +169,7 @@ function pncMain() {
             var x1 = p[0] - 2 * q[0] + r[0], y1 = p[1] - 2 * q[1] + r[1];
             var x2 = q[0] - 2 * r[0] + s[0], y2 = q[1] - 2 * r[1] + s[1];
             var dd = Math.sqrt(Math.max(x1 * x1 + y1 * y1, x2 * x2 + y2 * y2));
-            var k = Math.min(200, Math.ceil(Math.sqrt(0.75 * dd / FLAT)));
+            var k = Math.min(200, Math.ceil(Math.sqrt(0.75 * dd / (tol || FLAT))));
             for (var z = 1; z < k; z++) { pts.push(bez(p, q, r, s, z / k)); corner.push(false); }
         }
         return { pts: pts, corner: corner, bb: boxOf(pts) };
@@ -321,7 +326,7 @@ function pncMain() {
             var fin = inShape([mx - u[1] * sg, my + u[0] * sg], s), fout = inShape([mx + u[1] * sg, my - u[0] * sg], s);
             if (fin === fout) { continue; }   // not a real edge of the filled area
             var ch = ((A > 0) === fin) ? s.chains[i] : reverseChain(s.chains[i]);
-            var con = { chain: ch, flat: flatten(ch), area: Math.abs(A), hole: !fin };
+            var con = { chain: ch, flat: flatten(ch, false, FLAT / 4), area: Math.abs(A), hole: !fin };
             (fin ? outers : holes).push(con);
         }
         var pieces = [];
@@ -398,7 +403,7 @@ function pncMain() {
         for (var i = 0; i < shapes.length; i++) {
             (function (s) {
                 var chains = s.chains;
-                if (!needsUnite(s)) {   // wind holes opposite to their outer so either fill rule keeps them
+                if (!s.raw && !needsUnite(s)) {   // wind holes opposite to their outer so either fill rule keeps them
                     chains = [];
                     var pcs = toPieces(s, false);
                     for (var k = 0; k < pcs.length; k++) { chains = chains.concat(chainsOf(pcs[k])); }
@@ -412,10 +417,10 @@ function pncMain() {
         app.executeMenuCommand(cmd);
         return makeShape(harvest(), true);
     }
-    function nativeOffset(chains, d) {
+    function nativeOffset(chains, d, join) {
         var it = drawShape(tempLayer, chains, fillStyle(black));
         it.applyEffect('<LiveEffect name="Adobe Offset Path"><Dict data="R mlim ' + PNC_MITER +
-                       ' R ofst ' + (d / offsetScale) + ' I jntp 2 "/></LiveEffect>');
+                       ' R ofst ' + (d / offsetScale) + ' I jntp ' + join + ' "/></LiveEffect>');
         doc.selection = null;
         it.selected = true;
         return harvest();
@@ -424,12 +429,23 @@ function pncMain() {
     function calibrateOffset() {
         try {
             var want = 0.5 * IN, b = null;
-            var c = nativeOffset([rectChain([0, 2 * IN, 2 * IN, 0])], want);
-            for (var i = 0; i < c.length; i++) { var q = boxOf(c[i].a); b = b ? boxJoin(b, q) : q; }
+            var sq = [rectChain([0, 2 * IN, 2 * IN, 0])], i, j;
+            var c = nativeOffset(sq, want, 2);
+            for (i = 0; i < c.length; i++) { var q = boxOf(c[i].a); b = b ? boxJoin(b, q) : q; }
             var got = b ? (b[2] - b[0] - 2 * IN) / 2 : 0;
             if (got < want * 0.01) { offsetWorks = false; return; }
             offsetScale = got / want;
             if (Math.abs(offsetScale - 1) < 0.005) { offsetScale = 1; }
+            // Round joins are the ones that reach exactly one offset past a corner, diagonally
+            for (j = 0; j < 2 && roundJoin < 0; j++) {
+                c = nativeOffset(sq, want, j);
+                var far = 0;
+                for (i = 0; i < c.length; i++) {
+                    var f = flatten(c[i]).pts;
+                    for (var k = 0; k < f.length; k++) { far = Math.max(far, (f[k][0] + f[k][1] - 4 * IN) / Math.SQRT2); }
+                }
+                if (Math.abs(far / want - 1) < 0.04) { roundJoin = j; }
+            }
         } catch (e) { offsetWorks = false; }
     }
 
@@ -437,7 +453,7 @@ function pncMain() {
     // Reading the art
     // ------------------------------------------------------------------
     function spotName(c) { return c && c.typename === "SpotColor" ? c.spot.name : ""; }
-    function r3(v) { return Math.round(v * 100) / 100; }
+    function r3(v) { return Math.round(v); }   // traced art is full of 0.1% color differences
     function colorKey(c) {   // null = not a flat color
         switch (c.typename) {
             case "CMYKColor": return "C" + [r3(c.cyan), r3(c.magenta), r3(c.yellow), r3(c.black)].join(",");
@@ -552,7 +568,7 @@ function pncMain() {
             var f = leaves[i], ok = true, k;
             for (k = 0; k < f.clips.length; k++) { if (!inShape(p, f.clips[k])) { ok = false; break; } }
             if (!ok) { continue; }
-            if (f.stroke) {
+            if (f.stroke && f.half >= HAIR) {
                 for (k = 0; k < f.lines.length; k++) {
                     var b = f.lines[k].bb, h = f.half;
                     if (p[0] < b[0] - h || p[0] > b[2] + h || p[1] < b[1] - h || p[1] > b[3] + h) { continue; }
@@ -626,7 +642,7 @@ function pncMain() {
     // ------------------------------------------------------------------
     function measure(con) {
         var pts = con.flat.pts, n = pts.length, i;
-        con.s = [0]; con.t = []; con.m = [];
+        con.s = [0]; con.t = []; con.m = []; con.sharp = []; con.spiky = false;
         for (i = 0; i < n; i++) {
             var q = pts[(i + 1) % n];
             con.s.push(con.s[i] + dist(pts[i], q));
@@ -638,8 +654,10 @@ function pncMain() {
             var x = a[1] + b[1], y = -a[0] - b[0], d = 1 + a[0] * b[0] + a[1] * b[1];
             if (d < 2 / (PNC_MITER * PNC_MITER)) {
                 var u = unit(x, y);
-                if (u[0] === 0 && u[1] === 0) { u = [a[0], a[1]]; }
-                con.m.push([u[0] * PNC_MITER, u[1] * PNC_MITER]);
+                if (u[0] === 0 && u[1] === 0) { u = [b[0], b[1]]; }
+                con.m.push(u);
+                con.sharp[i] = true;
+                if (a[0] * b[1] - a[1] * b[0] >= 0) { con.spiky = true; }
             } else { con.m.push([x / d, y / d]); }
         }
     }
@@ -671,6 +689,8 @@ function pncMain() {
         if (!last) { return [{ c: null, whole: true }]; }
         for (i = 0; i < n; i++) { if (cols[i]) { last = cols[i]; } else { cols[i] = last; } }
 
+        bridgeRims(con, cols, step, leaves);
+
         var cuts = [];
         for (i = 0; i < n; i++) {
             var A = cols[i], B = cols[(i + 1) % n];
@@ -687,7 +707,7 @@ function pncMain() {
         // Drop slivers left when two changes land on the same corner
         for (i = cuts.length - 1; i >= 0 && cuts.length > 1; i--) {
             var nx = cuts[(i + 1) % cuts.length], gap = (nx.s - cuts[i].s + con.len) % con.len;
-            if (gap < INSET * 0.5) { cuts[i].to = nx.to; cuts.splice((i + 1) % cuts.length, 1); if (i >= cuts.length) { i = cuts.length; } }
+            if (gap < 0.015 * IN) { cuts[i].to = nx.to; cuts.splice((i + 1) % cuts.length, 1); if (i >= cuts.length) { i = cuts.length; } }
         }
         var merged = [];
         for (i = 0; i < cuts.length; i++) {
@@ -702,9 +722,54 @@ function pncMain() {
         }
         return runs;
     }
+    // A border line thinner than RIM often breaks up (traced art especially). Where it
+    // drops out and the color behind shows through, keep one color instead of chips.
+    function bridgeRims(con, cols, step, leaves) {
+        var n = cols.length, deep = [], i, k, pass;
+        var any = false;
+        for (i = 1; i < n && !any; i++) { any = cols[i].key !== cols[0].key; }
+        if (!any) { return; }
+        for (i = 0; i < n; i++) {
+            var e = at(con, (i + 0.5) * step);
+            var c = colorAt([e.p[0] - e.n[0] * RIM, e.p[1] - e.n[1] * RIM], leaves);
+            deep[i] = c ? c.key : cols[i].key;
+        }
+        for (pass = 0; pass < 200; pass++) {
+            // Runs of one color around the loop
+            var start = 0, runs = [];
+            while (start < n && cols[start].key === cols[(start + n - 1) % n].key) { start++; }
+            if (start === n) { return; }
+            for (i = 0; i < n; i++) {
+                k = (start + i) % n;
+                if (!runs.length || runs[runs.length - 1].c.key !== cols[k].key) { runs.push({ c: cols[k], at: k, len: 0, behind: {} }); }
+                var r = runs[runs.length - 1];
+                r.len++;
+                r.behind[deep[k]] = (r.behind[deep[k]] || 0) + 1;
+            }
+            // How much of the loop each color covers, and what is mostly behind each run
+            var total = {}, best = null;
+            for (i = 0; i < runs.length; i++) {
+                total[runs[i].c.key] = (total[runs[i].c.key] || 0) + runs[i].len;
+                var top = 0;
+                for (k in runs[i].behind) { if (runs[i].behind[k] > top) { top = runs[i].behind[k]; runs[i].back = k; } }
+            }
+            for (i = 0; i < runs.length; i++) {
+                var sides = [runs[(i + runs.length - 1) % runs.length], runs[(i + 1) % runs.length]];
+                for (k = 0; k < 2; k++) {
+                    var me = runs[i], nb = sides[k], to = null;
+                    if (total[me.c.key] >= total[nb.c.key]) { continue; }
+                    if (nb.back === me.c.key) { to = nb.c; }                                // gap in the neighbor's border line
+                    else if (me.back !== me.c.key && me.back === nb.c.key) { to = nb.c; }   // leftover scrap of a border line
+                    if (to && (!best || me.len < best.run.len)) { best = { run: me, to: to }; }
+                }
+            }
+            if (!best) { return; }
+            for (i = 0; i < best.run.len; i++) { cols[(best.run.at + i) % n] = best.to; }
+        }
+    }
     // Where and at what angle the bleed splits between color A (before) and B (after)
     function splitAt(con, s, A, B, leaves) {
-        var i, n = con.t.length, best = -1, bd = INSET * 3;
+        var i, n = con.t.length, best = -1, bd = 0.09 * IN;
         for (i = 0; i < n; i++) {
             if (!con.flat.corner[i]) { continue; }
             var d = Math.abs(con.s[i] - s);
@@ -732,28 +797,66 @@ function pncMain() {
         e = at(con, s);
         return { s: s, v: [e.n[0] + e.t[0] * slope, e.n[1] + e.t[1] * slope], to: B };
     }
-    // Bleed outline for one run, d wide, as chains
+    // Bleed outline for one run, d wide, as chains. Never reaches further than a square
+    // corner does: sharp points are rounded, tight notches are filled and then united.
     function runChains(con, run, d) {
-        var pts = con.flat.pts, n = pts.length, outer = [], inner = [], i;
+        var pts = con.flat.pts, n = pts.length, outer = [], inner = [], messy = false, i;
         function push(p, v) {
             outer.push([p[0] + v[0] * d, p[1] + v[1] * d]);
             inner.push([p[0] - v[0] * UNDER, p[1] - v[1] * UNDER]);
         }
-        if (run.whole) {
-            for (i = 0; i < n; i++) { push(pts[i], con.m[i]); }
-            inner.reverse();
-            return [polyChain(outer), polyChain(inner)];
-        }
-        push(at(con, run.s0).p, run.v0);
-        for (var lap = 0; lap < 2; lap++) {
-            for (i = 0; i < n; i++) {
-                var s = con.s[i] + lap * con.len;
-                if (s > run.s0 + 1e-6 && s < run.s1 - 1e-6) { push(pts[i], con.m[i]); }
+        function arc(p, u, v) {   // rounds from direction u to direction v (counterclockwise), ends excluded
+            var a = Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]), k = Math.ceil(Math.abs(a) / 0.1);
+            for (var z = 1; z < k; z++) {
+                var c = Math.cos(a * z / k), w = Math.sin(a * z / k);
+                outer.push([p[0] + (u[0] * c - u[1] * w) * d, p[1] + (u[0] * w + u[1] * c) * d]);
             }
         }
-        push(at(con, run.s1).p, run.v1);
-        inner.reverse();
-        return [polyChain(outer.concat(inner))];
+        function vertex(k) {
+            var h = (k + n - 1) % n, p = pts[k], a = con.t[h], b = con.t[k];
+            var na = [a[1], -a[0]], nb = [b[1], -b[0]];
+            var cr = a[0] * b[1] - a[1] * b[0], dt = a[0] * b[0] + a[1] * b[1];
+            if (cr >= 0) {                       // corner points out
+                if (!con.sharp[k]) { push(p, con.m[k]); return; }
+                outer.push([p[0] + na[0] * d, p[1] + na[1] * d]);
+                arc(p, na, nb);
+                outer.push([p[0] + nb[0] * d, p[1] + nb[1] * d]);
+                inner.push(p);
+                return;
+            }
+            // Corner points in: the two offset edges only meet cleanly if both are long enough
+            var need = d * Math.abs(cr) / Math.max(1e-9, 1 + dt);
+            if (!con.sharp[k] && need * 2 <= Math.min(con.s[h + 1] - con.s[h], con.s[k + 1] - con.s[k])) { push(p, con.m[k]); return; }
+            messy = true;
+            outer.push([p[0] + na[0] * d, p[1] + na[1] * d]);
+            outer.push(p);
+            outer.push([p[0] + nb[0] * d, p[1] + nb[1] * d]);
+            inner.push(p);
+        }
+        var chains;
+        if (run.whole) {
+            for (i = 0; i < n; i++) { vertex(i); }
+            inner.reverse();
+            chains = [polyChain(outer), polyChain(inner)];
+        } else {
+            push(at(con, run.s0).p, run.v0);
+            for (var lap = 0; lap < 2; lap++) {
+                for (i = 0; i < n; i++) {
+                    var s = con.s[i] + lap * con.len;
+                    if (s > run.s0 + 1e-6 && s < run.s1 - 1e-6) { vertex(i); }
+                }
+            }
+            push(at(con, run.s1).p, run.v1);
+            inner.reverse();
+            chains = [polyChain(outer.concat(inner))];
+        }
+        if (messy) {
+            try {
+                var u = pathfinder("Live Pathfinder Add", [{ chains: chains, polys: [], eo: false, raw: true }]);
+                if (u) { return u.chains; }
+            } catch (eU) {}
+        }
+        return chains;
     }
 
     // ------------------------------------------------------------------
@@ -795,10 +898,12 @@ function pncMain() {
             var pc = pieces[i];
             d = distOf(pc);
             if (!(d > 0)) { continue; }
-            if (pc.single && offsetWorks) {
+            var spiky = false;
+            for (j = 0; j < pc.contours.length; j++) { if (pc.contours[j].spiky) { spiky = true; } }
+            if (pc.single && offsetWorks && !(spiky && roundJoin < 0)) {
                 // Same color, same width: one offset path, so touching bleeds merge
-                k = pc.single.key + "@" + d.toFixed(3);
-                if (!flat[k]) { flat[k] = { c: pc.single, d: d, chains: [] }; order.push(flat[k]); }
+                k = pc.single.key + "@" + d.toFixed(3) + (spiky ? "r" : "m");
+                if (!flat[k]) { flat[k] = { c: pc.single, d: d, join: spiky ? roundJoin : 2, chains: [] }; order.push(flat[k]); }
                 flat[k].chains = flat[k].chains.concat(chainsOf(pc));
                 continue;
             }
@@ -814,7 +919,7 @@ function pncMain() {
             }
         }
         for (i = 0; i < order.length; i++) {
-            var out = nativeOffset(order[i].chains, order[i].d);
+            var out = nativeOffset(order[i].chains, order[i].d, order[i].join);
             if (!out.length) { throw new Error("Offset Path returned nothing."); }
             bleedPath(parent, out, order[i].c);
         }
@@ -968,7 +1073,7 @@ function pncMain() {
         }
         for (a = 0; a < leaves.length; a++) {   // hairline outlines sitting on the cut line
             var L = leaves[a];
-            if (!L.stroke || L.half >= INSET || L.open) { continue; }
+            if (!L.stroke || L.half >= HAIR || L.open) { continue; }
             for (b = 0; b < pieces.length; b++) {
                 var of = pieces[b].contours[0].flat;
                 if (boxIn(L.lines[0].bb, of.bb, TOL) && boxIn(of.bb, L.lines[0].bb, TOL)) { stats.thinOutline++; break; }
