@@ -1,5 +1,5 @@
 {
-  "last_updated": "2026-11-25T10:39:50.392161",
+  "last_updated": "2026-12-17T10:14:06.581099",
   "deployer_version": "3.0",
   "total_scripts": 35,
   "launcher_version": "4.0",
@@ -9,7 +9,7 @@
       "filename": "Color Key.js",
       "metadata": {
         "name": "Color Key Creator",
-        "version": "1.11.1",
+        "version": "1.11.2",
         "description": "Create A Prepositioned Color Key On Proofs",
         "author": "Unknown",
         "target": "illustrator",
@@ -19,10 +19,10 @@
           "key"
         ]
       },
-      "hash": "64f14898d70bf3e6cde4b7c7fe1375a0",
+      "hash": "3083bbf8b796160b866affe0fa43dd71",
       "local_path": "C:\\Dev\\Illustrator Scripts\\Color Key.js",
-      "file_size": 49272,
-      "last_modified": "2026-10-30T09:49:23.459249",
+      "file_size": 49762,
+      "last_modified": "2026-12-15T11:05:36.619734",
       "download_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/Color%20Key.js",
       "raw_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/Color%20Key.js"
     },
@@ -96,7 +96,7 @@
       "filename": "File Check.js",
       "metadata": {
         "name": "File Check",
-        "version": "4.3",
+        "version": "4.6",
         "description": "Production file readiness analysis with manifest comparison",
         "author": "Unknown",
         "target": "illustrator",
@@ -107,10 +107,10 @@
           "manifest"
         ]
       },
-      "hash": "8a5e5457d5a9828f7f8762aaabe768ad",
+      "hash": "667b6ef32dcd678d98c42b4df97b8917",
       "local_path": "C:\\Dev\\Illustrator Scripts\\File Check.js",
-      "file_size": 87942,
-      "last_modified": "2026-11-09T14:35:58.822129",
+      "file_size": 91201,
+      "last_modified": "2026-12-14T09:45:10.100704",
       "download_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/File%20Check.js",
       "raw_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/File%20Check.js"
     },
@@ -224,8 +224,8 @@
       "filename": "OpenProdFilesForReview.js",
       "metadata": {
         "name": "Open Production Files and organize for review",
-        "version": "2.3",
-        "description": "Open print and cut files, organize them together and tile the view to show them all",
+        "version": "2.6",
+        "description": "Open print and cut files (from the NAS review list or a pasted path), organize them together and tile the view to show them all",
         "author": "Unknown",
         "target": "illustrator",
         "tags": [
@@ -234,10 +234,10 @@
           "file"
         ]
       },
-      "hash": "1d5dbf15a5f1d2378356dae413cb629b",
+      "hash": "58e0f146741c4112b3be7a28d4ef171e",
       "local_path": "C:\\Dev\\Illustrator Scripts\\OpenProdFilesForReview.js",
-      "file_size": 27570,
-      "last_modified": "2026-11-09T14:17:27.013462",
+      "file_size": 34890,
+      "last_modified": "2026-12-10T11:04:02.108633",
       "download_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/OpenProdFilesForReview.js",
       "raw_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/OpenProdFilesForReview.js"
     },
@@ -395,7 +395,7 @@
       "filename": "SmartDimensionTool.js",
       "metadata": {
         "name": "Smart Dimension Tool",
-        "version": "5.0",
+        "version": "5.0.1",
         "description": "Add dimensions to an array of signs without the fuss",
         "author": "Unknown",
         "target": "illustrator",
@@ -405,10 +405,10 @@
           "Utility"
         ]
       },
-      "hash": "da5d4faff5fad47dcf5df6ac3e1adf73",
+      "hash": "4ba7489c28eebcf0d8e7d2213acad88d",
       "local_path": "C:\\Dev\\Illustrator Scripts\\SmartDimensionTool.js",
-      "file_size": 65588,
-      "last_modified": "2026-08-11T09:05:16.480543",
+      "file_size": 66439,
+      "last_modified": "2026-12-15T11:05:45.204601",
       "download_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/SmartDimensionTool.js",
       "raw_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/SmartDimensionTool.js"
     },
@@ -600,7 +600,7 @@
       "filename": "Scale To Page.js",
       "metadata": {
         "name": "Scale To Page",
-        "version": "1.9.1",
+        "version": "1.9.2",
         "description": "Copies the currently selected 1/10 scale art onto the active artboard at a chosen size, keeping the relative layout, then writes a matching \"Scale 1:N\" label at the bottom of the page. Copies land on the page you are looking at (the artboard under the center of the window), not on whatever Illustrator still considers the active artboard. When that page already carries a \"Scale 1:N\" callout (architectural notation like 3/8\" = 1'-0\" works too) the target ratio prefills to match it, so the copies are resized to the page's scale instead of just relabeled. Source art is assumed to be 1:10 and can be overridden. Enter either a percentage OR a target ratio -- the two fields stay in sync as you type. This is a non-blocking palette, so you can pan/zoom the document while it is open; turn on Preview to drop the copies on the page and adjust the size before committing. Keep the source art selected while you work. The label matches the Smart Dimension Tool format so dimensions come out accurate with no extra setup.",
         "author": "Unknown",
         "target": "illustrator",
@@ -611,10 +611,10 @@
           "processor"
         ]
       },
-      "hash": "91b84ff004ce4b98ab4f29df5793e930",
+      "hash": "46f31597c9748bcb3cba197e63ea1f7d",
       "local_path": "C:\\Dev\\Illustrator Scripts\\Scale To Page.js",
-      "file_size": 29271,
-      "last_modified": "2026-09-23T11:33:09.619986",
+      "file_size": 29972,
+      "last_modified": "2026-12-15T11:05:36.608229",
       "download_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/Scale%20To%20Page.js",
       "raw_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/Scale%20To%20Page.js"
     },
@@ -765,8 +765,8 @@
       "filename": "ProdProof Layout.js",
       "metadata": {
         "name": "ProdProof Layout",
-        "version": "1.3",
-        "description": "Finds the production files the PRIME exporter made, places them on the ProdProof production pages at a reduced scale, grouped by material in generated frames, with size labels, CUT overlays and multiples badges",
+        "version": "1.5.2",
+        "description": "Finds the production files the PRIME exporter made, places them on the ProdProof production pages at a reduced scale, grouped by material in generated frames, with size labels, CUT overlays, multiples badges and an optional color key per material",
         "author": "Unknown",
         "target": "illustrator",
         "tags": [
@@ -777,10 +777,10 @@
           "linked"
         ]
       },
-      "hash": "8c334470b56dce45cb22853ca45eaccb",
+      "hash": "98cc6d6dc2b211b92927e01a258610f9",
       "local_path": "C:\\Dev\\Illustrator Scripts\\ProdProof Layout.js",
-      "file_size": 54171,
-      "last_modified": "2026-11-24T11:43:06.377408",
+      "file_size": 69653,
+      "last_modified": "2026-12-09T09:33:49.638116",
       "download_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/ProdProof%20Layout.js",
       "raw_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/ProdProof%20Layout.js"
     }
