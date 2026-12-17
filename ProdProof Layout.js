@@ -2,8 +2,8 @@
 @METADATA
 {
   "name": "ProdProof Layout",
-  "description": "Finds the production files the PRIME exporter made, places them on the ProdProof production pages at a reduced scale, grouped by material in generated frames, with size labels, CUT overlays and multiples badges",
-  "version": "1.3",
+  "description": "Finds the production files the PRIME exporter made, places them on the ProdProof production pages at a reduced scale, grouped by material in generated frames, with size labels, CUT overlays, multiples badges and an optional color key per material",
+  "version": "1.5.2",
   "target": "illustrator",
   "tags": ["ProdProof", "production", "layout", "frames", "linked"]
 }
@@ -398,6 +398,9 @@ var PPL = (function () {
         charW: 6.4,            // average 13pt MyriadPro-Black character
         headerCharW: 6.6,      // average 13pt header character
         noteH: 14,             // missing-part note line
+        colorRowH: 12,         // one color-key line (swatch + name)
+        colorPad: 4,           // gap between the last sheet row and the color key
+        colorCharW: 4.4,       // average 8pt character
         baseFraction: 0.30,    // house standard: 30% of the 1/10 file (1:33)
         fractions: [0.40, 0.35, 0.30, 0.25, 0.20, 0.15, 0.12, 0.10, 0.08, 0.06, 0.05, 0.04, 0.03]
     };
@@ -408,11 +411,61 @@ var PPL = (function () {
         return Math.max(sw, lw);
     }
 
+    // Color key for the sheets in one frame: every spot color on them, with
+    // the parts it is on ("all" when it is on every sheet in the frame).
+    // sheet.spots = [{ name, cmyk }] (set by the reader; undefined = not read)
+    function keyFor(sheets) {
+        var byName = {};
+        var list = [];
+        var n = 0;
+        var i, k;
+        for (i = 0; i < sheets.length; i++) {
+            var sh = sheets[i];
+            if (!sh.spots) { continue; }
+            n++;
+            for (k = 0; k < sh.spots.length; k++) {
+                var e = byName[sh.spots[k].name];
+                if (!e) {
+                    e = byName[sh.spots[k].name] = { name: sh.spots[k].name, cmyk: sh.spots[k].cmyk, sheets: [] };
+                    list.push(e);
+                }
+                if (!e.cmyk && sh.spots[k].cmyk) { e.cmyk = sh.spots[k].cmyk; }
+                e.sheets.push(sh);
+            }
+        }
+        for (i = 0; i < list.length; i++) {
+            var where = '';
+            if (list[i].sheets.length === n && n > 1) {
+                where = 'all';
+            } else if (n > 1) {
+                var parts = [];
+                var other = [];
+                for (k = 0; k < list[i].sheets.length; k++) {
+                    var ss = list[i].sheets[k];
+                    if (ss.parts && ss.parts.length) {
+                        for (var q = 0; q < ss.parts.length; q++) { parts.push(ss.parts[q]); }
+                    } else {
+                        other.push(ss.label);
+                    }
+                }
+                where = parts.length ? 'Pt' + ProdName.formatParts(parts) : '';
+                if (other.length) { where = where ? where + ', ' + other.join(', ') : other.join(', '); }
+            }
+            list[i].text = String(list[i].name).replace(/^PANTONE\s+/i, 'PMS ') + (where ? '  (' + where + ')' : '');
+        }
+        list.sort(function (a, b) { return a.text < b.text ? -1 : (a.text > b.text ? 1 : 0); });
+        return list;
+    }
+
     // Break one material group into rows that fit availW, then into chunks
     // (frames) that fit availH. Returns an array of frames.
     function buildFrames(group, f, availW, availH) {
         var innerW = availW - 2 * CFG.padX;
         var headerW = group.header.length * CFG.headerCharW + 16;
+        var contW = (group.header + ' (cont.)').length * CFG.headerCharW + 16;
+        // Every frame gets its own color key; reserve room for the largest
+        // possible one (all of the group's colors) when splitting into frames
+        var keyReserve = group.colorKeyMax ? CFG.colorPad + group.colorKeyMax * CFG.colorRowH : 0;
         var rows = [];
         var cur = null;
         var i;
@@ -438,7 +491,7 @@ var PPL = (function () {
         var fr = null;
         for (i = 0; i < rows.length; i++) {
             var r = rows[i];
-            if (!fr || fr.h + CFG.rowGap + r.h > availH) {
+            if (!fr || fr.h + CFG.rowGap + r.h + keyReserve > availH) {
                 fr = { group: group, rows: [], w: 0, h: fixed, part: frames.length };
                 frames.push(fr);
             }
@@ -447,8 +500,33 @@ var PPL = (function () {
             if (r.w > fr.w) { fr.w = r.w; }
         }
         for (i = 0; i < frames.length; i++) {
-            frames[i].w = Math.max(frames[i].w + 2 * CFG.padX, headerW);
+            // "(cont.)" frames need room for the longer header too
+            frames[i].w = Math.max(frames[i].w + 2 * CFG.padX, frames[i].part > 0 ? contW : headerW);
             frames[i].fits = frames[i].w <= availW + 0.01 && frames[i].h <= availH + 0.01;
+        }
+        // Color key (spot / Pantone colors in this frame's PRINT files) at the
+        // bottom of every frame, above the missing-part note
+        if (group.colorKeyMax) {
+            for (i = 0; i < frames.length; i++) {
+                var fsheets = [];
+                for (var fr2 = 0; fr2 < frames[i].rows.length; fr2++) {
+                    var rc = frames[i].rows[fr2].cells;
+                    for (var c2 = 0; c2 < rc.length; c2++) { fsheets.push(rc[c2].sheet); }
+                }
+                var key = keyFor(fsheets);
+                if (!key.length) { continue; }
+                var lf = frames[i];
+                lf.colorKey = key;
+                lf.colorTop = lf.h - CFG.padBottom + CFG.colorPad;
+                lf.h += CFG.colorPad + key.length * CFG.colorRowH;
+                var longest = 0;
+                for (var kk = 0; kk < key.length; kk++) {
+                    if (key[kk].text.length > longest) { longest = key[kk].text.length; }
+                }
+                var kw = longest * CFG.colorCharW + 14 + 2 * CFG.padX;
+                if (kw > lf.w) { lf.w = Math.min(kw, availW); }
+                lf.fits = lf.w <= availW + 0.01 && lf.h <= availH + 0.01;
+            }
         }
         // The missing-part note sits under the last frame of the group
         if (group.note && frames.length) {
@@ -628,6 +706,47 @@ var PPL = (function () {
         return -1;
     }
 
+    // 0-page option: the free area of the cover page - between the bottom of
+    // the cover table (lowest TABLE_ROW_* group) and the "Please see proof(s)
+    // on following page(s)" note, which sits just above the disclaimer.
+    // Returns { rect, w, h, mark } or null when the note is not there.
+    function coverRegion(abIdx) {
+        var ab = doc.artboards[abIdx].artboardRect;
+        function onBoard(b) { return artboardAt((b[0] + b[2]) / 2, (b[1] + b[3]) / 2) === abIdx; }
+        var mark = null, mb = null;
+        var frames = doc.textFrames;
+        for (var i = 0; i < frames.length; i++) {
+            try {
+                if (String(frames[i].contents).toLowerCase().indexOf(COVER_MARK) === -1) { continue; }
+                var b = frames[i].geometricBounds;
+                if (!onBoard(b)) { continue; }
+                mark = frames[i]; mb = b;
+                break;
+            } catch (e) {}
+        }
+        if (!mark) { return null; }
+        // Bottom of the cover table: lowest table row above the note
+        var tableBottom = null;
+        var groups = doc.groupItems;
+        for (var g = 0; g < groups.length; g++) {
+            try {
+                var gi = groups[g];
+                if (!/^TABLE_ROW/i.test(gi.name)) { continue; }
+                var gb = gi.geometricBounds;
+                if (!onBoard(gb) || gb[3] <= mb[1]) { continue; }
+                if (tableBottom === null || gb[3] < tableBottom) { tableBottom = gb[3]; }
+            } catch (e2) {}
+        }
+        // No rows found: assume the top 60% of the page is taken
+        var top = (tableBottom !== null) ? tableBottom - 4 : ab[1] - (ab[1] - ab[3]) * 0.6;
+        var bottom = mb[3];            // the note is hidden, so its own space is usable
+        if (top <= bottom) { return { mark: mark, rect: [ab[0], top, ab[2], bottom], w: ab[2] - ab[0], h: 0 }; }
+        var M = CFG.pageMargin;
+        return { mark: mark,
+                 rect: [ab[0], top + M, ab[2], bottom - M],
+                 w: ab[2] - ab[0], h: (top + M) - (bottom - M) };
+    }
+
     // Index of the last artboard carrying the cover-page line, or -1
     function findLastCoverPage() {
         var last = -1;
@@ -722,6 +841,8 @@ var PPL = (function () {
         p2.add('statictext', undefined, 'The page scale is chosen in the next step, with the page count for each option.');
         var cutBox = p2.add('checkbox', undefined, 'Overlay the CUT file on each PRINT (same as Link Namer)');
         cutBox.value = true;
+        var colorBox = p2.add('checkbox', undefined, 'Color key per material (spot / Pantone colors read from the PRINT files)');
+        colorBox.value = true;
         var g2 = p2.add('group');
         g2.add('statictext', undefined, 'Add the new pages after artboard:');
         var afterText = g2.add('edittext', undefined,
@@ -767,7 +888,7 @@ var PPL = (function () {
                 alert('Enter an artboard number from 1 to ' + doc.artboards.length + '.');
                 return;
             }
-            result = { files: found.files, fileScale: fileScale, cuts: cutBox.value, matchedJob: found.matchedJob,
+            result = { files: found.files, fileScale: fileScale, cuts: cutBox.value, colors: colorBox.value, matchedJob: found.matchedJob,
                        afterIndex: after - 1 };
             dlg.close(1);
         };
@@ -860,16 +981,28 @@ var PPL = (function () {
     // ------------------------------------------------------------------
     // Scale picker: every workable scale with the pages it needs
     // ------------------------------------------------------------------
-    function pickLayout(groups, pageW, pageH, sheetCount, fileNote) {
+    function pickLayout(groups, pageW, pageH, sheetCount, fileNote, cover) {
         var auto = PPL.chooseLayout(groups, pageW, pageH, 0);
         var options = [];
         var labels = [];
         var autoIdx = 0;
         var fr = CFG.fractions;
+        var coverCount = 0;
+        if (cover) {
+            for (var ci = 0; ci < fr.length; ci++) {
+                var cl = PPL.layoutAt(groups, fr[ci], cover.w, cover.h);
+                if (!cl.fits || cl.pageCount !== 1) { continue; }
+                cl.onCover = true;
+                cl.coverRect = cover.rect;
+                options.push(cl);
+                labels.push('1:' + Math.round(PPLModel.FILE_SCALE / fr[ci]) + '   -   0 new pages (on the cover page)');
+                coverCount++;
+            }
+        }
         for (var i = 0; i < fr.length; i++) {
             var lay = (fr[i] === auto.fraction) ? auto : PPL.layoutAt(groups, fr[i], pageW, pageH);
             if (!lay.fits) { continue; }
-            if (fr[i] === auto.fraction) { autoIdx = options.length; }
+            if (fr[i] === auto.fraction && !coverCount) { autoIdx = options.length; }
             options.push(lay);
             labels.push('1:' + Math.round(PPLModel.FILE_SCALE / fr[i]) + '   -   ' + lay.pageCount +
                         (lay.pageCount === 1 ? ' page' : ' pages') + (fr[i] === auto.fraction ? '   (suggested)' : ''));
@@ -881,6 +1014,14 @@ var PPL = (function () {
         dlg.alignChildren = 'fill';
         dlg.add('statictext', undefined, sheetCount + ' sheets in ' + groups.length + ' material groups. ' + fileNote);
         dlg.add('statictext', undefined, 'Pick the scale for the production pages:');
+        if (coverCount) {
+            dlg.add('statictext', undefined, 'Everything fits on the cover page - "0 new pages" puts it between the cover table and the "see following pages" note.');
+        } else {
+            // Say why the 0-page option is missing
+            dlg.add('statictext', undefined, cover
+                ? '0 new pages: not offered - the frames do not fit between the cover table and the "see following pages" note at any scale.'
+                : '0 new pages: not offered - no "see following page(s)" note found on the artboard the pages go after.');
+        }
         var list = dlg.add('listbox', undefined, labels);
         list.preferredSize = [360, Math.min(260, 22 * labels.length + 10)];
         list.selection = autoIdx;
@@ -915,6 +1056,127 @@ var PPL = (function () {
     var FONT_BOLDIT = fontByNames(['MyriadPro-BoldIt', 'MyriadPro-Bold', 'Arial-BoldItalicMT']);
     var FONT_NOTE = fontByNames(['MyriadPro-Semibold', 'MyriadPro-Bold', 'Arial-BoldMT']);
 
+    // ------------------------------------------------------------------
+    // Color key: spot colors (Pantone, vinyl, paint...) used in a PRINT file,
+    // read straight from the PDF's /Separation and /DeviceN color spaces - no
+    // need to open the file. Read in chunks so big files stay cheap.
+    // Returns [{ name, cmyk: [c,m,y,k] | null }].
+    // ------------------------------------------------------------------
+    var SKIP_SPOT_RE = /^(All|None)$|cut|contour|crease|perf|regist|die ?line|^spot ?1$/i;
+
+    function pdfName(raw) {
+        return String(raw).replace(/#([0-9A-Fa-f]{2})/g, function (m, h) { return String.fromCharCode(parseInt(h, 16)); });
+    }
+
+    function readPdfSpots(file) {
+        var out = [];
+        var seen = {};
+        function add(name, cmyk) {
+            if (!name || SKIP_SPOT_RE.test(name)) { return; }
+            if (seen[name]) {
+                if (cmyk && !seen[name].cmyk) { seen[name].cmyk = cmyk; }
+                return;
+            }
+            seen[name] = { name: name, cmyk: cmyk };
+            out.push(seen[name]);
+        }
+        function scan(s) {
+            var pos = 0, idx, chunk, m;
+            while ((idx = s.indexOf('/Separation', pos)) >= 0) {
+                pos = idx + 11;
+                chunk = s.substr(pos, 400);
+                // /Separation/NAME then the alternate space: /DeviceCMYK inline,
+                // or an object reference ("1023 0 R") - the name is what matters
+                m = chunk.match(/^\s*\/([^\s\/\[\]<>()]+)\s*(\/Device(CMYK|RGB|Gray))?/);
+                if (!m) { continue; }
+                var cmyk = null;
+                if (m[3] === 'CMYK') {
+                    var rest = chunk.substr(m[0].length);
+                    var dictEnd = rest.indexOf('>>');
+                    var c1 = (dictEnd > 0 ? rest.substr(0, dictEnd) : '').match(/\/C1\s*\[\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)/);
+                    if (c1) { cmyk = [+c1[1] * 100, +c1[2] * 100, +c1[3] * 100, +c1[4] * 100]; }
+                }
+                add(pdfName(m[1]), cmyk);
+            }
+            pos = 0;
+            while ((idx = s.indexOf('/DeviceN', pos)) >= 0) {
+                pos = idx + 8;
+                chunk = s.substr(pos, 600);
+                m = chunk.match(/^\s*\[([^\]]*)\]/);
+                if (!m) { continue; }
+                var names = m[1].match(/\/[^\s\/\[\]<>()]+/g) || [];
+                for (var n = 0; n < names.length; n++) {
+                    var nm = pdfName(names[n].substr(1));
+                    if (!/^(Cyan|Magenta|Yellow|Black)$/i.test(nm)) { add(nm, null); }
+                }
+            }
+        }
+        try {
+            file.encoding = 'BINARY';
+            if (!file.open('r')) { return out; }
+            var CHUNK = 4 * 1024 * 1024;
+            var carry = '';
+            while (!file.eof) {
+                var part = file.read(CHUNK);
+                if (!part) { break; }
+                var s = carry + part;
+                scan(s);
+                carry = s.substr(Math.max(0, s.length - 700));
+            }
+            file.close();
+        } catch (e) {
+            try { file.close(); } catch (e2) {}
+        }
+        return out;
+    }
+
+    function spotDisplayName(name) {
+        return String(name).replace(/^PANTONE\s+/i, 'PMS ');
+    }
+
+    // Read the spot colors of every PRINT / PnC sheet (sheet.spots); the
+    // layout builds a key per frame from them. Returns the number of
+    // distinct colors over all groups.
+    function readGroupSpots(groups, fileByPath) {
+        var cache = {};
+        var total = 0;
+        for (var g = 0; g < groups.length; g++) {
+            var grp = groups[g];
+            var names = {};
+            var count = 0;
+            for (var s = 0; s < grp.sheets.length; s++) {
+                var sh = grp.sheets[s];
+                if (sh.type === 'CutOnly' || !fileByPath[sh.path]) { continue; }
+                if (!cache[sh.path]) { cache[sh.path] = readPdfSpots(fileByPath[sh.path]); }
+                sh.spots = cache[sh.path];
+                for (var k = 0; k < sh.spots.length; k++) {
+                    if (!names[sh.spots[k].name]) { names[sh.spots[k].name] = true; count++; }
+                }
+            }
+            grp.colorKeyMax = count;
+            total += count;
+        }
+        return total;
+    }
+
+    // Swatch fill: the proof's own swatch of that name, else the CMYK the PDF
+    // gives for it, else neutral grey
+    function swatchColor(entry) {
+        try {
+            var sp = doc.spots.getByName(entry.name);
+            var sc = new SpotColor();
+            sc.spot = sp;
+            sc.tint = 100;
+            return sc;
+        } catch (e) {}
+        if (entry.cmyk) {
+            var c = new CMYKColor();
+            c.cyan = entry.cmyk[0]; c.magenta = entry.cmyk[1]; c.yellow = entry.cmyk[2]; c.black = entry.cmyk[3];
+            return c;
+        }
+        return rgb(190, 190, 190);
+    }
+
     function layerIndex(name) {
         for (var i = 0; i < doc.layers.length; i++) {
             if (doc.layers[i].name === name) { return i; }
@@ -923,8 +1185,11 @@ var PPL = (function () {
     }
 
     var touchedLayers = [];
-    function openLayer(layer) {
-        touchedLayers.push({ layer: layer, locked: layer.locked, visible: layer.visible });
+    function openLayer(layer, keepVisible) {
+        // keepVisible: the layer stays visible afterwards (the Material Frames
+        // layer is often hidden in the template - restoring that hid every frame)
+        if (keepVisible && !layer.visible) { problems.push('The "' + layer.name + '" layer was hidden - it is now shown so the frames are visible.'); }
+        touchedLayers.push({ layer: layer, locked: layer.locked, visible: keepVisible ? true : layer.visible });
         layer.locked = false;
         layer.visible = true;
         return layer;
@@ -1023,7 +1288,7 @@ var PPL = (function () {
         artIdx = layerIndex(artLayer.name);
         var frameIdx = layerIndex(FRAME_LAYER);
         var frameLayer = artLayer;
-        if (frameIdx > artIdx) { frameLayer = openLayer(doc.layers[frameIdx]); }
+        if (frameIdx > artIdx) { frameLayer = openLayer(doc.layers[frameIdx], true); }
 
         // 1. Place every sheet once to read its real size
         var sizes = [];
@@ -1055,18 +1320,34 @@ var PPL = (function () {
         // 3. Group by material, then let the user pick the scale / page count
         var model = PPLModel.build(sizes);
         if (!model.sheetCount) { throw new Error('None of the files could be placed.'); }
+        var colorCount = 0;
+        if (opts.colors) {
+            var fileByPath = {};
+            for (i = 0; i < opts.files.length; i++) { fileByPath[opts.files[i].file.fsName] = opts.files[i].file; }
+            colorCount = readGroupSpots(model.groups, fileByPath);
+        }
         var ab0 = doc.artboards[afterIndex].artboardRect;
         var pageW = ab0[2] - ab0[0];
         var pageH = ab0[1] - ab0[3];
         app.userInteractionLevel = oldLevel;
-        var lay = pickLayout(model.groups, pageW, pageH, model.sheetCount, fileNote);
+        var cover = coverRegion(afterIndex);
+        var lay = pickLayout(model.groups, pageW, pageH, model.sheetCount, fileNote, cover);
         app.userInteractionLevel = UserInteractionLevel.DONTDISPLAYALERTS;
         if (!lay) { throw new Error('Cancelled - nothing was added.'); }
         var f = lay.fraction;
 
         // 4. Artboards
         var added = [];
-        var rects = addArtboards(afterIndex, lay.pageCount, added);
+        var rects;
+        var coverMarkHidden = false;
+        if (lay.onCover) {
+            // 0 new pages: draw on the cover. The "see following pages" note
+            // would now be wrong, so hide it (unhide it in Layers if needed).
+            rects = [lay.coverRect];
+            try { cover.mark.hidden = true; coverMarkHidden = true; } catch (eMk) {}
+        } else {
+            rects = addArtboards(afterIndex, lay.pageCount, added);
+        }
 
         // 5. Draw
         var WHITE = rgb(255, 255, 255);
@@ -1102,6 +1383,30 @@ var PPL = (function () {
                              X(fr.x + fr.w / 2), Y(fr.y + 4));
             if (fr.note) {
                 addText(fg, fr.note, FONT_NOTE, 9, rgb(220, 30, 36), X(fr.x + fr.w / 2), Y(fr.y + fr.h - CFG.noteH));
+            }
+            if (fr.colorKey) {
+                // Own top-level group (not inside the frame) so it can be moved freely
+                var kg = artLayer.groupItems.add();
+                kg.name = TAG + ' colors - ' + fr.group.header + (fr.part > 0 ? ' (cont.)' : '');
+                var keyInk = (style === 'blkbk') ? WHITE : BLACK;
+                for (var ck = 0; ck < fr.colorKey.length; ck++) {
+                    var ce = fr.colorKey[ck];
+                    var rowTop = fr.y + fr.colorTop + ck * CFG.colorRowH;
+                    var dot = kg.pathItems.ellipse(Y(rowTop + 1.5), X(fr.x + CFG.padX), 8, 8);
+                    dot.filled = true;
+                    dot.fillColor = swatchColor(ce);
+                    dot.stroked = true;
+                    dot.strokeColor = rgb(120, 120, 120);
+                    dot.strokeWidth = 0.5;
+                    var ktf = kg.textFrames.add();
+                    ktf.contents = ce.text;
+                    var kca = ktf.textRange.characterAttributes;
+                    if (FONT_NOTE) { try { kca.textFont = FONT_NOTE; } catch (eKf) {} }
+                    kca.size = 8;
+                    kca.fillColor = keyInk;
+                    ktf.left = X(fr.x + CFG.padX + 12);
+                    ktf.top = Y(rowTop);
+                }
             }
             fg.zOrder(ZOrderMethod.SENDTOBACK);
 
@@ -1162,7 +1467,8 @@ var PPL = (function () {
             }
         }
 
-        report = { model: model, lay: lay, added: added, cutMissing: cutMissing, cutMismatch: cutMismatch, fileNote: fileNote, noColor: noColor };
+        report = { model: model, lay: lay, added: added, coverMarkHidden: coverMarkHidden, cutMissing: cutMissing, cutMismatch: cutMismatch, fileNote: fileNote, noColor: noColor,
+                   colorCount: colorCount };
     } catch (err) {
         problems.push('Stopped: ' + err + (err.line ? ' (line ' + err.line + ')' : ''));
         // Do not leave full-size sheets lying around: remove any that were
@@ -1186,15 +1492,27 @@ var PPL = (function () {
     var msg = [];
     if (report) {
         var denom = Math.round(PPLModel.FILE_SCALE / report.lay.fraction);
-        msg.push(report.model.sheetCount + ' sheets in ' + report.model.groups.length + ' material groups, ' +
-                 report.lay.pageCount + ' new page(s) added after artboard ' + (afterIndex + 1) + '.');
+        if (report.lay.onCover) {
+            msg.push(report.model.sheetCount + ' sheets in ' + report.model.groups.length + ' material groups, placed on the cover page (artboard ' +
+                     (afterIndex + 1) + ') - no new pages.');
+            if (report.coverMarkHidden) { msg.push('The "see following page(s)" note was hidden (it is still in Layers).'); }
+        } else {
+            msg.push(report.model.sheetCount + ' sheets in ' + report.model.groups.length + ' material groups, ' +
+                     report.lay.pageCount + ' new page(s) added after artboard ' + (afterIndex + 1) + '.');
+        }
         msg.push('Scale 1:' + denom + '. ' + report.fileNote);
+        if (opts.colors) {
+            msg.push(report.colorCount ? 'Color key: ' + report.colorCount + ' spot color(s) listed in the material frames.'
+                                       : 'Color key: no spot / Pantone colors found in the PRINT files (process-only art).');
+        }
         var sf = 1;
         try { sf = doc.scaleFactor || 1; } catch (eSf) {}
         if (sf !== 1) { msg.push('WARNING: this ProdProof is itself a Large Canvas document (x' + sf + '); sizes and spacing may be off.'); }
         if (!report.lay.fits) { msg.push('WARNING: at this scale something is larger than the page. Pick a smaller scale and run again.'); }
-        msg.push('New artboard(s): ' + report.added.join(', ') + '. On the canvas they sit below the existing artboards' +
-                 (report.added.atEnd ? '; they could not be inserted in order, so drag them up in the Artboards panel' : '') + '.');
+        if (!report.lay.onCover) {
+            msg.push('New artboard(s): ' + report.added.join(', ') + '. On the canvas they sit below the existing artboards' +
+                     (report.added.atEnd ? '; they could not be inserted in order, so drag them up in the Artboards panel' : '') + '.');
+        }
         if (!opts.matchedJob) { msg.push('WARNING: no file names matched this ProdProof, so every production file in the folder was used.'); }
         if (report.model.multiples.length) {
             msg.push('');
@@ -1211,7 +1529,7 @@ var PPL = (function () {
             if (report.noColor.length) { msg.push('  No material colour on this proof (grey header used): ' + report.noColor.join(', ')); }
         }
         msg.push('');
-        msg.push('STILL BY HAND: VHB / Black Back tags, color match swatches, reflective / laminate flags, external production table, job notes.');
+        msg.push('STILL BY HAND: VHB / Black Back tags, ' + (opts.colors ? '' : 'color match swatches, ') + 'reflective / laminate flags, external production table, job notes.');
     }
     if (problems.length) {
         msg.push('');
