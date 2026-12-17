@@ -1,7 +1,7 @@
 /*@METADATA{
   "name": "Open Production Files and organize for review",
-  "description": "Open print and cut files, organize them together and tile the view to show them all",
-  "version": "2.3",
+  "description": "Open print and cut files (from the NAS review list or a pasted path), organize them together and tile the view to show them all",
+  "version": "2.6",
   "target": "illustrator",
   "tags": ["review", "check", "file"]
 }@END_METADATA*/
@@ -229,6 +229,43 @@ var ProdName = (function () {
     }
     
     var downloadsFolder = new Folder(downloadsPath);
+
+    // -- NAS review list (v2.4, 2026-12-09) --
+    // A Synology scheduled task (NAS Review Index/review-index.sh) writes
+    // _review/recent.txt every 5 min: one line per job whose PRIME got
+    // production files recently, newest first ("<epoch>\t<rel path>").
+    // Reading that one small file is instant; walking N:\ over the network
+    // would not be. Paths are relative to the share, so Win and Mac both work.
+    var NAS_ROOT = ($.os.indexOf("Windows") !== -1) ? "N:\\" : "/Volumes/Color_Drive/";
+    var nasEntries = [];      // { folder, time, label }
+    var nasListNote = "";
+    (function readNasIndex() {
+        var sep = ($.os.indexOf("Windows") !== -1) ? "\\" : "/";
+        var idx = new File(NAS_ROOT + "_review" + sep + "recent.txt");
+        if (!idx.exists) { nasListNote = "NAS list not found (" + idx.fsName + ")"; return; }
+        idx.encoding = "UTF-8";
+        if (!idx.open("r")) { nasListNote = "Could not read the NAS list"; return; }
+        var generated = null;
+        while (!idx.eof) {
+            var line = idx.readln();
+            if (!line) continue;
+            var g = line.match(/^#\s*generated\s+(\d+)/);
+            if (g) { generated = parseInt(g[1], 10) * 1000; continue; }
+            var tab = line.indexOf("\t");
+            if (tab < 1) continue;
+            var t = parseInt(line.substring(0, tab), 10) * 1000;
+            var rel = line.substring(tab + 1).replace(/[\/\\]+/g, sep);
+            var segs = rel.split(sep);
+            // label: drop the letter bucket (A..Z / 0-9), keep Client > ... > Project
+            if (segs.length > 1 && /^([A-Z]|0-9)$/.test(segs[0])) segs.shift();
+            nasEntries.push({ folder: new Folder(NAS_ROOT + rel), time: t, label: segs.join("  \u203A  ") });
+        }
+        idx.close();
+        if (generated !== null) {
+            var ageMin = Math.round((new Date().getTime() - generated) / 60000);
+            if (ageMin > 30) nasListNote = "\u26A0 NAS list is " + ageMin + " min old \u2014 is the NAS task running?";
+        }
+    })();
     
     // Get the Filecheck Staging folder
     var stagingPath;
@@ -347,10 +384,18 @@ var ProdName = (function () {
         return info;
     }
 
-    // Read info for every folder and sort newest first
+    // Read info for every folder and sort newest first.
+    // NAS jobs use the index's time (newest production-file save) and a
+    // path-based label -- no per-job network reads, so the list is instant.
+    // Staging folders (transitional; going away) still read proof metadata.
     var folderInfos = [];
+    for (var i = 0; i < nasEntries.length; i++) {
+        folderInfos.push({ folder: nasEntries[i].folder, name: nasEntries[i].label, time: nasEntries[i].time });
+    }
     for (var i = 0; i < subfolders.length; i++) {
-        folderInfos.push(getFolderInfo(subfolders[i]));
+        var sfi = getFolderInfo(subfolders[i]);
+        sfi.name = "[Staging] " + sfi.name;
+        folderInfos.push(sfi);
     }
     folderInfos.sort(function(a, b) {
         return (b.time || 0) - (a.time || 0);
@@ -373,7 +418,7 @@ var ProdName = (function () {
         dropdownGroup.orientation = "column";
         dropdownGroup.alignChildren = "left";
 
-        dropdownGroup.add("statictext", undefined, "Select folder from Downloads:");
+        dropdownGroup.add("statictext", undefined, "Recent jobs (newest production files first):");
 
         var dropdownRow = dropdownGroup.add("group");
         dropdownRow.orientation = "row";
@@ -392,12 +437,17 @@ var ProdName = (function () {
         dialog.add("panel");
     }
     
+    if (nasListNote) {
+        var noteTxt = dialog.add("statictext", undefined, nasListNote);
+        try { noteTxt.graphics.foregroundColor = noteTxt.graphics.newPen(noteTxt.graphics.PenType.SOLID_COLOR, [0.75, 0.35, 0], 1); } catch (e) {}
+    }
+
     // Manual folder path input
     var pathGroup = dialog.add("group");
     pathGroup.orientation = "column";
     pathGroup.alignChildren = "left";
     
-    pathGroup.add("statictext", undefined, "Or enter folder path manually:");
+    pathGroup.add("statictext", undefined, "Or paste a job folder path (e.g. from the \u2601 NAS button):");
     var folderPathInput = pathGroup.add("edittext", undefined, "");
     folderPathInput.preferredSize.width = 400;
     
@@ -475,9 +525,96 @@ var ProdName = (function () {
             return;
         }
         
-        processFiles(folder);
+        // A path pasted from the NAS button ends in \PRIME -- production
+        // files sit next to PRIME, so review the job folder above it.
+        if (/^prime$/i.test(folder.name) && folder.parent) folder = folder.parent;
+        var reviewFolder = stageFromNas(folder);
+        if (reviewFolder) processFiles(reviewFolder);
     }
     
+    // -- Local copy of NAS jobs (v2.5, 2026-12-09) --
+    // Review is look-only, so NAS jobs are copied to a local cache and opened
+    // from there: one straight copy is far faster than Illustrator reading a
+    // big PDF over Tailscale, and the NAS file is never held open/locked
+    // (Jenny / Onyx can keep working on it). Files already cached with the
+    // same size and a copy newer than the NAS file are not downloaded again.
+    // Cache = Downloads\Filecheck NAS Cache (NOT Filecheck Staging, which is
+    // Syncthing-synced with Jenny). Job copies older than 7 days are removed.
+    var NAS_CACHE_DAYS = 7;
+    function isOnNas(folder) {
+        var p = String(folder.fsName).replace(/\\/g, "/").toLowerCase();
+        var r = String(new Folder(NAS_ROOT).fsName).replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "");
+        return p.indexOf(r + "/") === 0;
+    }
+    function removeTree(f) {
+        var items = f.getFiles();
+        for (var i = 0; i < items.length; i++) {
+            if (items[i] instanceof Folder) removeTree(items[i]); else items[i].remove();
+        }
+        f.remove();
+    }
+    function cleanNasCache(cache) {
+        var cutoff = new Date().getTime() - NAS_CACHE_DAYS * 86400000;
+        var subs = cache.getFiles();
+        for (var i = 0; i < subs.length; i++) {
+            if (!(subs[i] instanceof Folder)) continue;
+            try { if (subs[i].modified && subs[i].modified.getTime() < cutoff) removeTree(subs[i]); } catch (e) {}
+        }
+    }
+    function fmtMB(bytes) { return (bytes / 1048576).toFixed(bytes < 10485760 ? 1 : 0) + " MB"; }
+
+    function stageFromNas(folder) {
+        if (!isOnNas(folder)) return folder;               // local / staging folder: open as-is
+        var sep = ($.os.indexOf("Windows") !== -1) ? "\\" : "/";
+        var cache = new Folder(downloadsPath + sep + "Filecheck NAS Cache");
+        if (!cache.exists) cache.create();
+        try { cleanNasCache(cache); } catch (e) {}
+
+        var files = findFiles(folder, ["PRINT", "PnC", "CutOnly", "CUT"]);
+        if (!files.length) { alert("No PRINT, PnC, CutOnly, or CUT files found in:\n" + folder.fsName); return null; }
+
+        var dest = new Folder(cache.fsName + sep + folder.name.replace(/%20/g, " "));
+        if (!dest.exists) dest.create();
+        // v2.6: remember where this copy came from, so File Check (run on the
+        // local copies) can still find the job's PRIME folder / proof on the NAS.
+        try {
+            var mk = new File(dest.fsName + sep + "_nas-source.txt");
+            mk.encoding = "UTF-8";
+            if (mk.open("w")) { mk.write(folder.fsName); mk.close(); }
+        } catch (e) {}
+
+        var total = 0, i;
+        for (i = 0; i < files.length; i++) total += files[i].length;
+
+        var win = new Window("palette", "Copying from NAS");
+        win.alignChildren = "fill"; win.margins = 16;
+        var lbl = win.add("statictext", undefined, "Preparing\u2026"); lbl.preferredSize.width = 420;
+        var bar = win.add("progressbar", undefined, 0, Math.max(total, 1)); bar.preferredSize.width = 420;
+        win.show();
+
+        var done = 0;
+        for (i = 0; i < files.length; i++) {
+            var src = files[i];
+            var name = String(src.name).replace(/%20/g, " ");
+            var local = new File(dest.fsName + sep + name);
+            var fresh = local.exists && local.length === src.length &&
+                        local.modified && src.modified && local.modified.getTime() >= src.modified.getTime();
+            lbl.text = (fresh ? "Already copied " : "Copying ") + (i + 1) + " of " + files.length + " \u2014 " + name + " (" + fmtMB(src.length) + ")";
+            win.update();
+            if (!fresh) {
+                if (local.exists) local.remove();
+                if (!src.copy(local.fsName)) {
+                    win.close();
+                    alert("Could not copy from the NAS:\n" + src.fsName + "\n\n" + (src.error || "") + "\n\nIs the N: drive connected?");
+                    return null;
+                }
+            }
+            done += src.length; bar.value = done; win.update();
+        }
+        win.close();
+        return dest;
+    }
+
     function processFiles(folder) {
         try {
             // Step 1: Find and open all PRINT, PnC, and CutOnly files
