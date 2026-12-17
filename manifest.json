@@ -1,7 +1,7 @@
 {
-  "last_updated": "2026-12-17T10:14:06.581099",
+  "last_updated": "2026-12-17T11:40:48.068497",
   "deployer_version": "3.0",
-  "total_scripts": 35,
+  "total_scripts": 36,
   "launcher_version": "4.0",
   "repository": "Angelwraith/adobe-scripts",
   "scripts": {
@@ -765,7 +765,7 @@
       "filename": "ProdProof Layout.js",
       "metadata": {
         "name": "ProdProof Layout",
-        "version": "1.5.2",
+        "version": "1.5.3",
         "description": "Finds the production files the PRIME exporter made, places them on the ProdProof production pages at a reduced scale, grouped by material in generated frames, with size labels, CUT overlays, multiples badges and an optional color key per material",
         "author": "Unknown",
         "target": "illustrator",
@@ -777,12 +777,37 @@
           "linked"
         ]
       },
-      "hash": "98cc6d6dc2b211b92927e01a258610f9",
+      "hash": "f786ece00c64694458dc664b30f7d5e9",
       "local_path": "C:\\Dev\\Illustrator Scripts\\ProdProof Layout.js",
-      "file_size": 69653,
-      "last_modified": "2026-12-09T09:33:49.638116",
+      "file_size": 70063,
+      "last_modified": "2026-12-17T10:18:51.167646",
       "download_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/ProdProof%20Layout.js",
       "raw_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/ProdProof%20Layout.js"
+    },
+    "PnC Converter.js": {
+      "filename": "PnC Converter.js",
+      "metadata": {
+        "name": "PnC Converter",
+        "version": "1.0",
+        "description": "Converts selected art to Print and Cut. Outlines text, adds bleed under the art (default 0.5 in) and puts a no-fill CutContour spot stroke on top, in place. Where several colors reach the cut edge, each color gets its own bleed: 45 degree splits at corners, and the art's own color line carried straight out along an edge. Images and gradients on the edge are extended or enlarged behind the art. Run it again on a converted sign to change the bleed.",
+        "author": "Unknown",
+        "target": "illustrator",
+        "tags": [
+          "PnC",
+          "print",
+          "cut",
+          "bleed",
+          "CutContour",
+          "offset",
+          "processors"
+        ]
+      },
+      "hash": "623be3c469e6f7342d51d25e73e0fe52",
+      "local_path": "C:\\Dev\\Illustrator Scripts\\PnC Converter.js",
+      "file_size": 47950,
+      "last_modified": "2026-12-17T10:43:20.181015",
+      "download_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/PnC%20Converter.js",
+      "raw_url": "https://raw.githubusercontent.com/Angelwraith/adobe-scripts/main/PnC%20Converter.js"
     }
   }
 }
