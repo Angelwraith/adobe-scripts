@@ -1,7 +1,7 @@
 /*@METADATA{
   "name": "Smart Dimension Tool",
   "description": "Add dimensions to an array of signs without the fuss",
-  "version": "5.0",
+  "version": "5.0.1",
   "target": "illustrator",
   "tags": ["Measure", "Smart", "Utility"]
 }@END_METADATA*/
@@ -750,9 +750,18 @@ function showFontCustomizationDialog(currentFontName, currentFontSize) {
     return null;
 }
 
+// --- ONE Script Launcher sequence hook -----------------------------------
+// Lets a launcher sequence know when this step is finished or cancelled.
+// Does nothing when the script is run on its own.
+var __oslStepId = $.global.__OSL_stepId || 0;
+function oslSignal(status) {
+    try { if (__oslStepId && $.global.__OSL_signal) $.global.__OSL_signal(status, __oslStepId); } catch (eOsl) {}
+}
+
 function main() {
     if (app.documents.length === 0) {
         alert("Please open a document first.");
+        oslSignal("cancelled");
         return;
     }
     
@@ -762,6 +771,13 @@ function main() {
     if (sel.length === 0) {
         // Nothing selected: scan the Dimensions layer for measurement text
         // and offer to switch between decimal and fraction formats.
+        // In a sequence, an empty selection means the previous step left
+        // nothing to dimension -- stop instead of opening the converter.
+        if (__oslStepId) {
+            alert("Nothing is selected to dimension, so the sequence stopped here.");
+            oslSignal("cancelled");
+            return;
+        }
         convertDimensionTexts();
         return;
     }
@@ -1105,7 +1121,7 @@ function main() {
     buttonGroup.add("button", undefined, "Cancel", {name: "cancel"});
     
     // Show dialog
-    if (dialog.show() == 2) return;
+    if (dialog.show() == 2) { oslSignal("cancelled"); return; }
     
     // Get settings
     var scaleText;
@@ -1167,6 +1183,7 @@ function main() {
     
     if (!checkTop.value && !checkBottom.value && !checkLeft.value && !checkRight.value) {
         alert("Please select at least one dimension location.");
+        oslSignal("cancelled");
         return;
     }
 
@@ -1190,6 +1207,7 @@ function main() {
         );
 
         if (!confirmDialog) {
+            oslSignal("cancelled");
             return; // User cancelled
         }
 
